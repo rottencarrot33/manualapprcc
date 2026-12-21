@@ -1,0 +1,554 @@
+(function () {
+  "use strict";
+
+  const icon = (name) => `icons/${name}.svg`;
+
+  const store = {
+    get(key, fallback) {
+      try {
+        const v = localStorage.getItem(key);
+        return v == null ? fallback : JSON.parse(v);
+      } catch (e) {
+        return fallback;
+      }
+    },
+    set(key, value) {
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch (e) {}
+    }
+  };
+
+  const BIZ = [
+    { id: "restaurant", name: "Εστίαση", icon: "restaurant-outline" },
+    { id: "hotel", name: "Ξενοδοχείο", icon: "bed-outline" },
+    { id: "retail", name: "Λιανική", icon: "storefront-outline" },
+    { id: "wholesale", name: "Χονδρική και αποθήκη", icon: "cube-outline" },
+    { id: "accounting", name: "Λογιστήριο", icon: "calculator-outline" }
+  ];
+
+  const CAT_ICON = {
+    pelates: "people-outline", lista: "list-outline", apothiki: "cube-outline", kostos: "calculator-outline",
+    crm: "calendar-outline", rythmiseis: "mail-outline", periferiaka: "card-outline", aade: "shield-checkmark-outline",
+    deltio: "car-outline", logistiki: "document-text-outline", "kal-setup": "construct-outline",
+    "kal-recipes": "restaurant-outline", "kal-stock": "clipboard-outline", "kal-fb": "pie-chart-outline",
+    "kal-production": "flame-outline", "kal-daily": "today-outline", "kal-b": "qr-code-outline",
+    "kal-fb2": "stats-chart-outline", "kal-pos": "wallet-outline", "kal-support": "help-buoy-outline",
+    "hot-hotel": "sparkles-outline", "hot-docs": "receipt-outline", "hot-cm": "swap-horizontal-outline",
+    "hot-contracts": "briefcase-outline", "hot-prices": "pricetags-outline", "hot-pricing": "people-circle-outline",
+    "hot-res": "bed-outline"
+  };
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+  function normChar(c) {
+    let n = c.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    if (n === "ς") n = "σ";
+    return n.length === 1 ? n : c.toLowerCase().charAt(0) || c;
+  }
+
+  function norm(s) {
+    let out = "";
+    for (const c of s) out += normChar(c);
+    return out;
+  }
+
+  function toTerms(query) {
+    return norm(query)
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => (/^[α-ω]+$/.test(w) && w.length >= 5 ? w.replace(/[αεηιουωσ]{1,2}$/, "") : w));
+  }
+
+  function highlight(el, words) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach((node) => {
+      const text = node.nodeValue;
+      const n = norm(text);
+      const ranges = [];
+      words.forEach((w) => {
+        let from = 0;
+        let pos;
+        while ((pos = n.indexOf(w, from)) !== -1) {
+          ranges.push([pos, pos + w.length]);
+          from = pos + w.length;
+        }
+      });
+      if (!ranges.length) return;
+      ranges.sort((a, b) => a[0] - b[0]);
+      const merged = [ranges[0]];
+      for (const r of ranges.slice(1)) {
+        const last = merged[merged.length - 1];
+        if (r[0] <= last[1]) last[1] = Math.max(last[1], r[1]);
+        else merged.push(r);
+      }
+      const frag = document.createDocumentFragment();
+      let cur = 0;
+      merged.forEach(([a, b]) => {
+        if (a > cur) frag.append(text.slice(cur, a));
+        const mark = document.createElement("mark");
+        mark.textContent = text.slice(a, b);
+        frag.append(mark);
+        cur = b;
+      });
+      if (cur < text.length) frag.append(text.slice(cur));
+      node.replaceWith(frag);
+    });
+  }
+
+  const sections = [...document.querySelectorAll("#content [data-manual]")].map((sec) => ({
+    title: sec.querySelector("h2").textContent.trim(),
+    cats: [...sec.querySelectorAll("[data-cat]")].map((c) => {
+      const intro = c.querySelector(".acc-body > p");
+      const cat = {
+        id: c.id,
+        title: c.querySelector(".acc-btn .min-w-0").textContent.trim(),
+        icon: CAT_ICON[c.id] || "document-text-outline",
+        biz: (c.dataset.biz || "").split(/\s+/).filter(Boolean),
+        intro: intro ? intro.innerHTML : "",
+        tasks: []
+      };
+      cat.tasks = [...c.querySelectorAll("[data-task]")].map((a, i) => ({
+        id: `${c.id}-${i + 1}`,
+        cat,
+        title: a.querySelector("h3").textContent.trim(),
+        html: a.innerHTML,
+        text: norm(a.textContent.replace(/\s+/g, " "))
+      }));
+      return cat;
+    })
+  }));
+  const catById = new Map();
+  const taskById = new Map();
+  sections.forEach((s) => s.cats.forEach((c) => {
+    catById.set(c.id, c);
+    c.tasks.forEach((t) => taskById.set(t.id, t));
+  }));
+
+  let biz = store.get("biz", null);
+  if (!Array.isArray(biz) || !biz.length) biz = null;
+  let theme = store.get("theme", "dark");
+  let recents = store.get("recents", []).filter((id) => taskById.has(id));
+  let saved = store.get("saved", []).filter((id) => taskById.has(id));
+
+  const allowed = (cat) => !!biz && cat.biz.some((b) => biz.includes(b));
+  const visibleSections = () =>
+    sections.map((s) => ({ title: s.title, cats: s.cats.filter(allowed) })).filter((s) => s.cats.length);
+  const visibleTasks = (ids) => ids.map((id) => taskById.get(id)).filter((t) => t && allowed(t.cat));
+
+  function applyTheme() {
+    document.documentElement.classList.toggle("dark", theme !== "light");
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.content = theme !== "light" ? "#0a0c09" : "#ffffff";
+  }
+
+  async function toast(message) {
+    const t = document.createElement("ion-toast");
+    t.message = message;
+    t.duration = 1600;
+    t.position = "bottom";
+    if (!tabBar.hidden) t.positionAnchor = "tabs";
+    document.body.append(t);
+    t.addEventListener("didDismiss", () => t.remove());
+    await t.present();
+  }
+
+  const nav = document.getElementById("nav");
+  const tabBar = document.getElementById("tabs");
+  let tab = "home";
+  let depth = 0;
+  let ignorePops = 0;
+
+  function header(title, { back = false, end = "" } = {}) {
+    return `
+      <ion-header>
+        <ion-toolbar>
+          ${back ? `<ion-buttons slot="start"><ion-button class="go-back" aria-label="Πίσω"><ion-icon slot="icon-only" src="${icon("arrow-back-outline")}"></ion-icon></ion-button></ion-buttons>` : ""}
+          <ion-title>${esc(title)}</ion-title>
+          ${end}
+        </ion-toolbar>
+      </ion-header>`;
+  }
+
+  function item({ attr, iconName, label, end = "" }) {
+    return `<ion-item button detail="true" ${attr}><ion-icon slot="start" src="${icon(iconName)}" aria-hidden="true"></ion-icon><ion-label>${esc(label)}</ion-label>${end}</ion-item>`;
+  }
+
+  function taskList(tasks, extra = "") {
+    return `<ion-list inset="true" lines="full">${tasks.map((t) => item({ attr: `data-open="${t.id}" ${extra}`, iconName: t.cat.icon, label: t.title })).join("")}</ion-list>`;
+  }
+
+  function emptyState(iconName, title) {
+    return `<div class="empty"><ion-icon src="${icon(iconName)}" aria-hidden="true"></ion-icon><b>${esc(title)}</b></div>`;
+  }
+
+  function watchTitle(page) {
+    const content = page.querySelector("ion-content");
+    const big = page.querySelector(".big");
+    if (!content || !big) {
+      if (content) content.classList.add("titled");
+      return;
+    }
+    content.scrollEvents = true;
+    content.addEventListener("ionScroll", (e) => {
+      content.classList.toggle("titled", e.detail.scrollTop > big.offsetTop + big.offsetHeight - 8);
+    });
+  }
+
+  function push(component, props) {
+    depth++;
+    history.pushState({ depth }, "");
+    nav.push(component, props);
+  }
+
+  function goBack() {
+    if (depth > 0) history.back();
+  }
+
+  window.addEventListener("popstate", async () => {
+    if (ignorePops > 0) {
+      ignorePops--;
+      return;
+    }
+    if (document.getElementById("shot-modal").open) document.getElementById("shot-modal").close();
+    if (await nav.canGoBack()) {
+      depth = Math.max(0, depth - 1);
+      nav.pop();
+    }
+  });
+
+  nav.addEventListener("ionNavDidChange", async () => {
+    const d = (await nav.getLength()) - 1;
+    if (d < depth) {
+      const diff = depth - d;
+      depth = d;
+      ignorePops++;
+      history.go(-diff);
+    }
+  });
+
+  function selectTab(name) {
+    if (depth > 0) {
+      ignorePops++;
+      history.go(-depth);
+      depth = 0;
+    }
+    tab = name;
+    tabBar.selectedTab = name;
+    nav.setRoot(`page-${name}`, {}, { animated: false });
+  }
+
+  tabBar.addEventListener("ionTabButtonClick", (e) => {
+    e.preventDefault && e.preventDefault();
+    selectTab(e.detail.tab);
+  });
+
+  class Page extends HTMLElement {
+    connectedCallback() {
+      if (this.ready) return;
+      this.ready = true;
+      this.render();
+      this.addEventListener("click", (e) => {
+        if (e.target.closest(".go-back")) return goBack();
+        const open = e.target.closest("[data-open]");
+        if (open) return push("page-task", { taskId: open.dataset.open, hl: open.dataset.hl || "" });
+        const cat = e.target.closest("[data-cat-open]");
+        if (cat) return push("page-category", { catId: cat.dataset.catOpen });
+        if (this.onClick) this.onClick(e);
+      });
+    }
+  }
+
+  customElements.define("page-setup", class extends Page {
+    render() {
+      let picked = biz ? [...biz] : [];
+      this.innerHTML = `
+        <ion-content class="pg titled">
+          <div class="wrap">
+            <div class="setup-head"><img src="img/logo.png" alt=""><h1>Τι επιχείρηση έχετε;</h1></div>
+            <ion-list inset="true" lines="full">
+              ${BIZ.map((b) => `
+                <ion-item>
+                  <ion-icon slot="start" src="${icon(b.icon)}" aria-hidden="true"></ion-icon>
+                  <ion-checkbox justify="space-between" data-biz="${b.id}" ${picked.includes(b.id) ? "checked" : ""}>${esc(b.name)}</ion-checkbox>
+                </ion-item>`).join("")}
+            </ion-list>
+          </div>
+        </ion-content>
+        <ion-footer class="ft"><ion-toolbar><ion-button class="cta" expand="block" ${picked.length ? "" : "disabled"}>Συνέχεια</ion-button></ion-toolbar></ion-footer>`;
+      const cta = this.querySelector(".cta");
+      this.querySelectorAll("ion-checkbox").forEach((box) => box.addEventListener("ionChange", () => {
+        picked = [...this.querySelectorAll("ion-checkbox")].filter((b) => b.checked).map((b) => b.dataset.biz);
+        cta.disabled = !picked.length;
+      }));
+      cta.addEventListener("click", () => {
+        if (!picked.length) return;
+        biz = BIZ.map((b) => b.id).filter((id) => picked.includes(id));
+        store.set("biz", biz);
+        tabBar.hidden = false;
+        selectTab("home");
+      });
+    }
+  });
+
+  customElements.define("page-home", class extends Page {
+    render() {
+      this.innerHTML = `
+        ${header("Manual")}
+        <ion-content class="pg">
+          <div class="wrap">
+            <h1 class="big">Manual</h1>
+            <button type="button" class="fake-search"><ion-icon src="${icon("search-outline")}" aria-hidden="true"></ion-icon>Αναζήτηση</button>
+            <div class="recent"></div>
+            ${visibleSections().map((s) => `
+              <h2 class="sec-h">${esc(s.title)}</h2>
+              <ion-list inset="true" lines="full">
+                ${s.cats.map((c) => item({ attr: `data-cat-open="${c.id}"`, iconName: c.icon, label: c.title, end: `<ion-badge slot="end">${c.tasks.length}</ion-badge>` })).join("")}
+              </ion-list>`).join("")}
+          </div>
+        </ion-content>`;
+      this.drawRecent();
+      watchTitle(this);
+      this.addEventListener("ionViewWillEnter", () => this.drawRecent());
+    }
+    drawRecent() {
+      const list = visibleTasks(recents).slice(0, 3);
+      this.querySelector(".recent").innerHTML = list.length ? `<h2 class="sec-h">Πρόσφατα</h2>${taskList(list)}` : "";
+    }
+    onClick(e) {
+      if (e.target.closest(".fake-search")) selectTab("search");
+    }
+  });
+
+  customElements.define("page-category", class extends Page {
+    render() {
+      const cat = catById.get(this.catId);
+      this.innerHTML = `
+        ${header(cat.title, { back: true })}
+        <ion-content class="pg">
+          <div class="wrap">
+            <h1 class="big">${esc(cat.title)}</h1>
+            ${cat.intro ? `<p class="intro">${cat.intro}</p>` : ""}
+            ${taskList(cat.tasks)}
+          </div>
+        </ion-content>`;
+      watchTitle(this);
+    }
+  });
+
+  customElements.define("page-task", class extends Page {
+    render() {
+      const task = taskById.get(this.taskId);
+      const cat = task.cat;
+      const i = cat.tasks.indexOf(task);
+      const prev = cat.tasks[i - 1];
+      const next = cat.tasks[i + 1];
+      const on = saved.includes(task.id);
+      this.innerHTML = `
+        ${header(cat.title, { back: true, end: `<ion-buttons slot="end"><ion-button class="save" aria-label="${on ? "Αφαίρεση από τα αποθηκευμένα" : "Αποθήκευση οδηγού"}"><ion-icon slot="icon-only" src="${icon(on ? "bookmark" : "bookmark-outline")}"></ion-icon></ion-button></ion-buttons>` })}
+        <ion-content class="pg titled">
+          <div class="wrap">
+            <article class="task-card">${task.html}</article>
+            <div class="pager">
+              ${prev ? `<button type="button" class="pg-btn" data-go="${prev.id}"><span>‹ Προηγούμενη</span>${esc(prev.title)}</button>` : ""}
+              ${next ? `<button type="button" class="pg-btn next" data-go="${next.id}"><span>Επόμενη ›</span>${esc(next.title)}</button>` : ""}
+            </div>
+          </div>
+        </ion-content>`;
+      if (this.hl) highlight(this.querySelector(".task-card"), toTerms(this.hl));
+      recents = [task.id].concat(recents.filter((id) => id !== task.id)).slice(0, 10);
+      store.set("recents", recents);
+    }
+    onClick(e) {
+      const go = e.target.closest("[data-go]");
+      if (go) {
+        this.taskId = go.dataset.go;
+        this.hl = "";
+        this.render();
+        const content = this.querySelector("ion-content");
+        if (content && content.scrollToTop) content.scrollToTop(0);
+        return;
+      }
+      if (e.target.closest(".save")) {
+        const id = this.taskId;
+        const on = saved.includes(id);
+        saved = on ? saved.filter((x) => x !== id) : [id].concat(saved);
+        store.set("saved", saved);
+        const btn = this.querySelector(".save");
+        btn.querySelector("ion-icon").src = icon(on ? "bookmark-outline" : "bookmark");
+        btn.setAttribute("aria-label", on ? "Αποθήκευση οδηγού" : "Αφαίρεση από τα αποθηκευμένα");
+        toast(on ? "Αφαιρέθηκε από τα αποθηκευμένα" : "Αποθηκεύτηκε");
+      }
+    }
+  });
+
+  customElements.define("page-search", class extends Page {
+    render() {
+      this.innerHTML = `
+        ${header("Αναζήτηση")}
+        <ion-content class="pg titled">
+          <div class="wrap">
+            <ion-searchbar class="sb" placeholder="" debounce="150" show-clear-button="focus" search-icon="${icon("search-outline")}" aria-label="Αναζήτηση"></ion-searchbar>
+            <div class="results"></div>
+          </div>
+        </ion-content>`;
+      const bar = this.querySelector("ion-searchbar");
+      const results = this.querySelector(".results");
+      const run = () => {
+        const raw = (bar.value || "").trim();
+        if (!raw) {
+          results.innerHTML = emptyState("search-outline", "Τι ψάχνετε;");
+          return;
+        }
+        const words = toTerms(raw);
+        const hits = [];
+        visibleSections().forEach((s) => s.cats.forEach((c) => c.tasks.forEach((t) => {
+          if (words.every((w) => t.text.includes(w))) hits.push(t);
+        })));
+        results.innerHTML = hits.length ? taskList(hits, `data-hl="${esc(raw)}"`) : emptyState("search-outline", "Δεν βρέθηκε τίποτα");
+        results.querySelectorAll("ion-label").forEach((el) => highlight(el, words));
+      };
+      bar.addEventListener("ionInput", run);
+      run();
+      this.addEventListener("ionViewDidEnter", () => bar.setFocus && bar.setFocus());
+    }
+  });
+
+  customElements.define("page-saved", class extends Page {
+    render() {
+      this.innerHTML = `
+        ${header("Αποθηκευμένα")}
+        <ion-content class="pg">
+          <div class="wrap">
+            <h1 class="big">Αποθηκευμένα</h1>
+            <div class="list"></div>
+          </div>
+        </ion-content>`;
+      this.draw();
+      watchTitle(this);
+      this.addEventListener("ionViewWillEnter", () => this.draw());
+    }
+    draw() {
+      const list = visibleTasks(saved);
+      this.querySelector(".list").innerHTML = list.length ? taskList(list) : emptyState("bookmark-outline", "Δεν έχετε αποθηκευμένους οδηγούς");
+    }
+  });
+
+  customElements.define("page-settings", class extends Page {
+    render() {
+      this.innerHTML = `
+        ${header("Ρυθμίσεις")}
+        <ion-content class="pg">
+          <div class="wrap">
+            <h1 class="big">Ρυθμίσεις</h1>
+            <h2 class="sec-h">Η επιχείρησή μου</h2>
+            <ion-list inset="true" lines="full">
+              ${BIZ.map((b) => `
+                <ion-item>
+                  <ion-icon slot="start" src="${icon(b.icon)}" aria-hidden="true"></ion-icon>
+                  <ion-toggle justify="space-between" data-biz="${b.id}" ${biz.includes(b.id) ? "checked" : ""}>${esc(b.name)}</ion-toggle>
+                </ion-item>`).join("")}
+            </ion-list>
+            <h2 class="sec-h">Εμφάνιση</h2>
+            <ion-segment value="${theme === "light" ? "light" : "dark"}">
+              <ion-segment-button value="dark"><ion-icon src="${icon("moon-outline")}"></ion-icon><ion-label>Σκοτεινό</ion-label></ion-segment-button>
+              <ion-segment-button value="light"><ion-icon src="${icon("sunny-outline")}"></ion-icon><ion-label>Φωτεινό</ion-label></ion-segment-button>
+            </ion-segment>
+            <h2 class="sec-h">Δεδομένα</h2>
+            <ion-list inset="true" lines="full">
+              <ion-item button="true" class="clear-recent"><ion-icon slot="start" src="${icon("time-outline")}" aria-hidden="true"></ion-icon><ion-label>Καθαρισμός πρόσφατων</ion-label></ion-item>
+              <ion-item button="true" class="clear-saved"><ion-icon slot="start" src="${icon("trash-outline")}" aria-hidden="true"></ion-icon><ion-label>Διαγραφή αποθηκευμένων</ion-label></ion-item>
+            </ion-list>
+            <h2 class="sec-h">Σχετικά</h2>
+            <ion-list inset="true" lines="full">
+              <ion-item><ion-icon slot="start" src="${icon("information-circle-outline")}" aria-hidden="true"></ion-icon><ion-label>Έκδοση</ion-label><ion-note slot="end">1.0</ion-note></ion-item>
+            </ion-list>
+          </div>
+        </ion-content>`;
+      watchTitle(this);
+      const toggles = [...this.querySelectorAll("ion-toggle")];
+      toggles.forEach((tg) => tg.addEventListener("ionChange", () => {
+        const on = toggles.filter((x) => x.checked).map((x) => x.dataset.biz);
+        if (!on.length) {
+          tg.checked = true;
+          toast("Κρατήστε τουλάχιστον μία επιχείρηση");
+          return;
+        }
+        biz = on;
+        store.set("biz", biz);
+      }));
+      this.querySelector("ion-segment").addEventListener("ionChange", (e) => {
+        theme = e.detail.value === "light" ? "light" : "dark";
+        store.set("theme", theme);
+        applyTheme();
+      });
+    }
+    onClick(e) {
+      if (e.target.closest(".clear-recent")) {
+        recents = [];
+        store.set("recents", recents);
+        toast("Τα πρόσφατα καθαρίστηκαν");
+      } else if (e.target.closest(".clear-saved")) {
+        saved = [];
+        store.set("saved", saved);
+        toast("Τα αποθηκευμένα διαγράφηκαν");
+      }
+    }
+  });
+
+  const dialog = document.getElementById("shot-modal");
+  const shotImg = document.getElementById("shot-img");
+  const shotCap = document.getElementById("shot-cap");
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-shot]");
+    if (!btn) return;
+    const img = btn.querySelector("img");
+    shotImg.src = btn.dataset.shot;
+    shotImg.alt = img ? img.alt : "";
+    shotCap.textContent = btn.dataset.cap || "";
+    dialog.showModal();
+  });
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) dialog.close();
+  });
+
+  const haptics = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+  if (haptics) {
+    document.addEventListener("click", (e) => {
+      if (e.target.closest("ion-item[button], ion-tab-button, ion-button, .pg-btn, .fake-search, ion-toggle, ion-checkbox, ion-segment-button")) {
+        haptics.impact({ style: "LIGHT" }).catch(() => {});
+      }
+    });
+  }
+
+  const appPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (appPlugin) {
+    appPlugin.addListener("backButton", async () => {
+      if (dialog.open) return dialog.close();
+      const t = document.querySelector("ion-toast");
+      if (t) t.dismiss();
+      if (depth > 0) return goBack();
+      if (biz && tab !== "home") return selectTab("home");
+      appPlugin.exitApp();
+    });
+  }
+
+  async function start() {
+    applyTheme();
+    await customElements.whenDefined("ion-nav");
+    nav.swipeGesture = true;
+    history.replaceState({ depth: 0 }, "");
+    if (biz) {
+      tabBar.hidden = false;
+      tabBar.selectedTab = "home";
+      nav.setRoot("page-home", {}, { animated: false });
+    } else {
+      tabBar.hidden = true;
+      nav.setRoot("page-setup", {}, { animated: false });
+    }
+  }
+
+  start();
+})();
