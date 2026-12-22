@@ -165,7 +165,7 @@
     return `
       <ion-header>
         <ion-toolbar>
-          ${back ? `<ion-buttons slot="start"><ion-button class="go-back" aria-label="Πίσω"><ion-icon slot="icon-only" src="${icon("arrow-back-outline")}"></ion-icon></ion-button></ion-buttons>` : ""}
+          ${back ? `<ion-buttons slot="start"><ion-button class="go-back circle" aria-label="Πίσω"><ion-icon slot="icon-only" src="${icon("arrow-back-outline")}"></ion-icon></ion-button></ion-buttons>` : ""}
           <ion-title>${esc(title)}</ion-title>
           ${end}
         </ion-toolbar>
@@ -173,11 +173,11 @@
   }
 
   function item({ attr, iconName, label, end = "" }) {
-    return `<ion-item button detail="true" ${attr}><ion-icon slot="start" src="${icon(iconName)}" aria-hidden="true"></ion-icon><ion-label>${esc(label)}</ion-label>${end}</ion-item>`;
+    return `<ion-item button detail="false" lines="none" ${attr}><ion-icon slot="start" src="${icon(iconName)}" aria-hidden="true"></ion-icon><ion-label>${esc(label)}</ion-label>${end}<span slot="end" class="go"><ion-icon src="${icon("chevron-forward-outline")}" aria-hidden="true"></ion-icon></span></ion-item>`;
   }
 
   function taskList(tasks, extra = "") {
-    return `<ion-list inset="true" lines="full">${tasks.map((t) => item({ attr: `data-open="${t.id}" ${extra}`, iconName: t.cat.icon, label: t.title })).join("")}</ion-list>`;
+    return `<div class="rows">${tasks.map((t) => item({ attr: `data-open="${t.id}" ${extra}`, iconName: t.cat.icon, label: t.title })).join("")}</div>`;
   }
 
   function emptyState(iconName, title) {
@@ -268,19 +268,17 @@
         <ion-content class="pg titled">
           <div class="wrap">
             <div class="setup-head"><img src="img/logo.png" alt=""><h1>Τι επιχείρηση έχετε;</h1></div>
-            <ion-list inset="true" lines="full">
-              ${BIZ.map((b) => `
-                <ion-item>
-                  <ion-icon slot="start" src="${icon(b.icon)}" aria-hidden="true"></ion-icon>
-                  <ion-checkbox justify="space-between" data-biz="${b.id}" ${picked.includes(b.id) ? "checked" : ""}>${esc(b.name)}</ion-checkbox>
-                </ion-item>`).join("")}
-            </ion-list>
+            <div class="bpills">
+              ${BIZ.map((b) => `<button type="button" class="bp" data-biz="${b.id}" aria-pressed="${picked.includes(b.id)}"><ion-icon src="${icon(b.icon)}" aria-hidden="true"></ion-icon>${esc(b.name)}</button>`).join("")}
+            </div>
           </div>
         </ion-content>
         <ion-footer class="ft"><ion-toolbar><ion-button class="cta" expand="block" ${picked.length ? "" : "disabled"}>Συνέχεια</ion-button></ion-toolbar></ion-footer>`;
       const cta = this.querySelector(".cta");
-      this.querySelectorAll("ion-checkbox").forEach((box) => box.addEventListener("ionChange", () => {
-        picked = [...this.querySelectorAll("ion-checkbox")].filter((b) => b.checked).map((b) => b.dataset.biz);
+      this.querySelectorAll(".bp").forEach((btn) => btn.addEventListener("click", () => {
+        const id = btn.dataset.biz;
+        picked = picked.includes(id) ? picked.filter((x) => x !== id) : picked.concat(id);
+        btn.setAttribute("aria-pressed", String(picked.includes(id)));
         cta.disabled = !picked.length;
       }));
       cta.addEventListener("click", () => {
@@ -293,22 +291,44 @@
     }
   });
 
+  const SEC_ICON = ["grid-outline", "document-text-outline", "restaurant-outline", "bed-outline"];
+  const secIcon = (title) => ({ "Εμπορική διαχείριση": "grid-outline", "myDATA & Λογιστική": "document-text-outline", "Kalypso": "restaurant-outline", "Ξενοδοχειακό": "bed-outline" })[title] || SEC_ICON[0];
+
   customElements.define("page-home", class extends Page {
     render() {
+      const secs = visibleSections();
       this.innerHTML = `
-        ${header("Manual")}
+        ${header("Manual", { end: `<ion-buttons slot="end"><ion-button class="circle to-search" aria-label="Αναζήτηση"><ion-icon slot="icon-only" src="${icon("search-outline")}"></ion-icon></ion-button></ion-buttons>` })}
         <ion-content class="pg">
           <div class="wrap">
-            <h1 class="big">Manual</h1>
-            <button type="button" class="fake-search"><ion-icon src="${icon("search-outline")}" aria-hidden="true"></ion-icon>Αναζήτηση</button>
+            <div class="hero hero-car">
+              <div class="carousel" aria-label="Ενότητες">
+                ${secs.map((s) => `
+                  <div class="slide" data-sec-open="${esc(s.title)}">
+                    <span class="hero-chip"><ion-icon src="${icon(secIcon(s.title))}" aria-hidden="true"></ion-icon>${s.cats.length} ${s.cats.length === 1 ? "κατηγορία" : "κατηγορίες"}</span>
+                    <h2>${esc(s.title)}</h2>
+                    <button type="button" class="hero-btn" data-sec-open="${esc(s.title)}">Άνοιγμα<ion-icon src="${icon("arrow-forward-outline")}" aria-hidden="true"></ion-icon></button>
+                  </div>`).join("")}
+              </div>
+              ${secs.length > 1 ? `<div class="dots">${secs.map((s, i) => `<button type="button" class="dot" data-dot="${i}" aria-label="${esc(s.title)}" aria-current="${i === 0}"></button>`).join("")}</div>` : ""}
+            </div>
+            ${secs.length > 1 ? `<div class="pills" role="group" aria-label="Ενότητες"><button type="button" class="pill" aria-pressed="true" data-filter="all">Όλα</button>${secs.map((s, i) => `<button type="button" class="pill" aria-pressed="false" data-filter="${i}">${esc(s.title)}</button>`).join("")}</div>` : ""}
             <div class="recent"></div>
-            ${visibleSections().map((s) => `
-              <h2 class="sec-h">${esc(s.title)}</h2>
-              <ion-list inset="true" lines="full">
-                ${s.cats.map((c) => item({ attr: `data-cat-open="${c.id}"`, iconName: c.icon, label: c.title, end: `<ion-badge slot="end">${c.tasks.length}</ion-badge>` })).join("")}
-              </ion-list>`).join("")}
+            ${secs.map((s, i) => `
+              <section data-sec="${i}">
+                <h2 class="sec-h">${esc(s.title)}</h2>
+                <div class="rows">
+                  ${s.cats.map((c) => item({ attr: `data-cat-open="${c.id}"`, iconName: c.icon, label: c.title, end: `<ion-badge slot="end">${c.tasks.length}</ion-badge>` })).join("")}
+                </div>
+              </section>`).join("")}
           </div>
         </ion-content>`;
+      const track = this.querySelector(".carousel");
+      const dots = [...this.querySelectorAll(".dot")];
+      track.addEventListener("scroll", () => {
+        const best = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+        dots.forEach((d, i) => d.setAttribute("aria-current", String(i === best)));
+      }, { passive: true });
       this.drawRecent();
       watchTitle(this);
       this.addEventListener("ionViewWillEnter", () => this.drawRecent());
@@ -318,7 +338,37 @@
       this.querySelector(".recent").innerHTML = list.length ? `<h2 class="sec-h">Πρόσφατα</h2>${taskList(list)}` : "";
     }
     onClick(e) {
-      if (e.target.closest(".fake-search")) selectTab("search");
+      if (e.target.closest(".to-search")) return selectTab("search");
+      const dot = e.target.closest("[data-dot]");
+      if (dot) {
+        const track = this.querySelector(".carousel");
+        track.scrollTo({ left: Number(dot.dataset.dot) * track.clientWidth, behavior: "smooth" });
+        return;
+      }
+      const sec = e.target.closest("[data-sec-open]");
+      if (sec) return push("page-section", { secTitle: sec.dataset.secOpen });
+      const f = e.target.closest("[data-filter]");
+      if (!f) return;
+      this.querySelectorAll("[data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b === f)));
+      this.querySelectorAll("[data-sec]").forEach((s) => { s.hidden = f.dataset.filter !== "all" && s.dataset.sec !== f.dataset.filter; });
+      this.querySelector(".recent").hidden = f.dataset.filter !== "all";
+    }
+  });
+
+  customElements.define("page-section", class extends Page {
+    render() {
+      const sec = visibleSections().find((s) => s.title === this.secTitle) || visibleSections()[0];
+      this.innerHTML = `
+        ${header(sec.title, { back: true })}
+        <ion-content class="pg">
+          <div class="wrap">
+            <h1 class="big">${esc(sec.title)}</h1>
+            <div class="rows">
+              ${sec.cats.map((c) => item({ attr: `data-cat-open="${c.id}"`, iconName: c.icon, label: c.title, end: `<ion-badge slot="end">${c.tasks.length}</ion-badge>` })).join("")}
+            </div>
+          </div>
+        </ion-content>`;
+      watchTitle(this);
     }
   });
 
@@ -352,8 +402,8 @@
           <div class="wrap">
             <article class="task-card">${task.html}</article>
             <div class="pager">
-              ${prev ? `<button type="button" class="pg-btn" data-go="${prev.id}"><span>‹ Προηγούμενη</span>${esc(prev.title)}</button>` : ""}
-              ${next ? `<button type="button" class="pg-btn next" data-go="${next.id}"><span>Επόμενη ›</span>${esc(next.title)}</button>` : ""}
+              ${prev ? `<button type="button" class="pg-btn" data-go="${prev.id}"><span>Προηγούμενη</span>${esc(prev.title)}</button>` : ""}
+              ${next ? `<button type="button" class="pg-btn next" data-go="${next.id}"><span>Επόμενη</span>${esc(next.title)}</button>` : ""}
             </div>
           </div>
         </ion-content>`;
@@ -444,27 +494,23 @@
           <div class="wrap">
             <h1 class="big">Ρυθμίσεις</h1>
             <h2 class="sec-h">Η επιχείρησή μου</h2>
-            <ion-list inset="true" lines="full">
+            <div class="rows">
               ${BIZ.map((b) => `
                 <ion-item>
                   <ion-icon slot="start" src="${icon(b.icon)}" aria-hidden="true"></ion-icon>
                   <ion-toggle justify="space-between" data-biz="${b.id}" ${biz.includes(b.id) ? "checked" : ""}>${esc(b.name)}</ion-toggle>
                 </ion-item>`).join("")}
-            </ion-list>
+            </div>
             <h2 class="sec-h">Εμφάνιση</h2>
             <ion-segment value="${theme === "light" ? "light" : "dark"}">
               <ion-segment-button value="dark"><ion-icon src="${icon("moon-outline")}"></ion-icon><ion-label>Σκοτεινό</ion-label></ion-segment-button>
               <ion-segment-button value="light"><ion-icon src="${icon("sunny-outline")}"></ion-icon><ion-label>Φωτεινό</ion-label></ion-segment-button>
             </ion-segment>
             <h2 class="sec-h">Δεδομένα</h2>
-            <ion-list inset="true" lines="full">
+            <div class="rows">
               <ion-item button="true" class="clear-recent"><ion-icon slot="start" src="${icon("time-outline")}" aria-hidden="true"></ion-icon><ion-label>Καθαρισμός πρόσφατων</ion-label></ion-item>
               <ion-item button="true" class="clear-saved"><ion-icon slot="start" src="${icon("trash-outline")}" aria-hidden="true"></ion-icon><ion-label>Διαγραφή αποθηκευμένων</ion-label></ion-item>
-            </ion-list>
-            <h2 class="sec-h">Σχετικά</h2>
-            <ion-list inset="true" lines="full">
-              <ion-item><ion-icon slot="start" src="${icon("information-circle-outline")}" aria-hidden="true"></ion-icon><ion-label>Έκδοση</ion-label><ion-note slot="end">1.0</ion-note></ion-item>
-            </ion-list>
+            </div>
           </div>
         </ion-content>`;
       watchTitle(this);
@@ -517,7 +563,7 @@
   const haptics = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
   if (haptics) {
     document.addEventListener("click", (e) => {
-      if (e.target.closest("ion-item[button], ion-tab-button, ion-button, .pg-btn, .fake-search, ion-toggle, ion-checkbox, ion-segment-button")) {
+      if (e.target.closest("ion-item[button], ion-tab-button, ion-button, .pg-btn, ion-toggle, .bp, .pill, .hero-btn, ion-segment-button")) {
         haptics.impact({ style: "LIGHT" }).catch(() => {});
       }
     });
